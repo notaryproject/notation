@@ -71,7 +71,7 @@ func CheckAndWarn(doCheck func() (feature string, isExperimental bool)) error {
 
 // warn prints a warning message for using the experimental feature.
 func warn() error {
-	_, err := fmt.Fprintf(os.Stderr, "Warning: This feature is experimental and may not be fully tested or completed and may be deprecated. Report any issues to \"https://github/notaryproject/notation\"\n")
+	_, err := fmt.Fprintf(os.Stderr, "Warning: This feature is experimental and may not be fully tested or completed and may be deprecated. Report any issues to \"https://github.com/notaryproject/notation\"\n")
 	return err
 }
 
