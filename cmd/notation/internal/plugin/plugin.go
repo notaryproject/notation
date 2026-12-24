@@ -57,7 +57,7 @@ const DownloadPluginFromURLTimeout = 10 * time.Minute
 func DownloadPluginFromURL(ctx context.Context, pluginURL string, tmpFile io.Writer) error {
 	// Get the data
 	client := httputil.NewAuthClient(ctx, &http.Client{Timeout: DownloadPluginFromURLTimeout})
-	req, err := http.NewRequest(http.MethodGet, pluginURL, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, pluginURL, nil)
 	if err != nil {
 		return err
 	}
