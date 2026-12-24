@@ -36,7 +36,7 @@ func TestNewRevocationValidator(t *testing.T) {
 		if runtime.GOOS == "windows" {
 			t.Skip("skipping test on Windows")
 		}
-		if _, err := NewRevocationValidator(context.Background(), purpose.Timestamping); err != nil {
+		if _, err := NewRevocationValidator(context.Background(), purpose.Timestamping, DefaultOCSPTimeout); err != nil {
 			t.Fatal(err)
 		}
 	})
@@ -56,10 +56,18 @@ func TestNewRevocationValidator(t *testing.T) {
 				t.Fatalf("failed to change permission: %v", err)
 			}
 		}()
-		if _, err := NewRevocationValidator(context.Background(), purpose.Timestamping); err != nil {
+		if _, err := NewRevocationValidator(context.Background(), purpose.Timestamping, DefaultOCSPTimeout); err != nil {
 			t.Fatal(err)
 		}
 	})
+}
+
+func TestNewRevocationValidatorInvalidTimeout(t *testing.T) {
+	for _, timeout := range []time.Duration{0, -time.Second} {
+		if _, err := NewRevocationValidator(context.Background(), purpose.Timestamping, timeout); err == nil {
+			t.Fatalf("expected error for OCSP timeout %v, got nil", timeout)
+		}
+	}
 }
 
 func TestNilError(t *testing.T) {
