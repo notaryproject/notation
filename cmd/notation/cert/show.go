@@ -93,6 +93,9 @@ func showCerts(ctx context.Context, opts *certShowOpts) error {
 	if cert == "" {
 		return errors.New("certificate fileName cannot be empty")
 	}
+	if !isValidCertFileName(cert) {
+		return fmt.Errorf("invalid certificate file name %q: must be a file name without path separators", cert)
+	}
 
 	path, err := dir.ConfigFS().SysPath(dir.TrustStoreDir, "x509", storeType, namedStore, cert)
 	if err != nil {

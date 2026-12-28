@@ -14,7 +14,12 @@
 // Package cert provides implementation of the `notation certificate` command
 package cert
 
-import "github.com/spf13/cobra"
+import (
+	"path/filepath"
+	"strings"
+
+	"github.com/spf13/cobra"
+)
 
 func Cmd() *cobra.Command {
 	command := &cobra.Command{
@@ -34,4 +39,12 @@ func Cmd() *cobra.Command {
 	)
 
 	return command
+}
+
+// isValidCertFileName reports whether name is a single file name without path
+// separators or directory traversal segments.
+func isValidCertFileName(name string) bool {
+	return name != "" && name != "." && name != ".." &&
+		!strings.ContainsAny(name, `/\`) &&
+		filepath.Base(name) == name
 }

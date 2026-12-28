@@ -102,6 +102,9 @@ func deleteCerts(opts *certDeleteOpts) error {
 	if cert == "" {
 		return errors.New("to delete a specific certificate, certificate fileName cannot be empty")
 	}
+	if !isValidCertFileName(cert) {
+		return fmt.Errorf("invalid certificate file name %q: must be a file name without path separators", cert)
+	}
 	err := truststore.DeleteCert(storeType, namedStore, cert, opts.confirmed)
 	if err != nil {
 		return fmt.Errorf("failed to delete the certificate file: %w", err)
