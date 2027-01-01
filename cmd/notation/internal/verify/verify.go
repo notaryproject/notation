@@ -19,11 +19,13 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"strings"
 
 	"github.com/notaryproject/notation-core-go/revocation/purpose"
 	"github.com/notaryproject/notation-go"
 	"github.com/notaryproject/notation-go/dir"
 	"github.com/notaryproject/notation-go/plugin"
+	"github.com/notaryproject/notation-go/registry"
 	"github.com/notaryproject/notation-go/verifier"
 	"github.com/notaryproject/notation-go/verifier/trustpolicy"
 	"github.com/notaryproject/notation-go/verifier/truststore"
@@ -31,14 +33,15 @@ import (
 	clirev "github.com/notaryproject/notation/v2/internal/revocation"
 )
 
-// Verifier is embedded with notation.BlobVerifier and notation.Verifier.
-type Verifier interface {
-	notation.BlobVerifier
-	notation.Verifier
+// Verifier holds the trust configuration used for OCI signature verification.
+type Verifier struct {
+	verifier notation.Verifier
+	policy   *trustpolicy.OCIDocument
+	store    truststore.X509TrustStore
 }
 
 // GetVerifier creates a Verifier.
-func GetVerifier(ctx context.Context) (Verifier, error) {
+func GetVerifier(ctx context.Context) (*Verifier, error) {
 	verifierOptions, err := newVerifierOptions(ctx)
 	if err != nil {
 		return nil, err
@@ -51,11 +54,74 @@ func GetVerifier(ctx context.Context) (Verifier, error) {
 		return nil, err
 	}
 	verifierOptions.OCITrustPolicy = policyDocument
-	return verifier.NewVerifierWithOptions(x509TrustStore, verifierOptions)
+	v, err := verifier.NewVerifierWithOptions(x509TrustStore, verifierOptions)
+	if err != nil {
+		return nil, err
+	}
+	return &Verifier{verifier: v, policy: policyDocument, store: x509TrustStore}, nil
+}
+
+// Verify checks the stores for the resolved reference before fetching signatures.
+func (v *Verifier) Verify(ctx context.Context, repo registry.Repository, opts notation.VerifyOptions) ([]*notation.VerificationOutcome, error) {
+	if err := v.validateTrustStores(ctx, opts.ArtifactReference); err != nil {
+		return nil, err
+	}
+	_, outcomes, err := notation.Verify(ctx, v.verifier, repo, opts)
+	return outcomes, err
+}
+
+func (v *Verifier) validateTrustStores(ctx context.Context, reference string) error {
+	policy, err := v.policy.GetApplicableTrustPolicy(reference)
+	if err != nil {
+		return notation.NoApplicableTrustPolicyError{Msg: err.Error()}
+	}
+	level, err := policy.SignatureVerification.GetVerificationLevel()
+	if err != nil {
+		return err
+	}
+	if level.Enforcement[trustpolicy.TypeAuthenticity] != trustpolicy.ActionEnforce {
+		return nil
+	}
+
+	// NewVerifierWithOptions has already validated the type:name format.
+	stores := make(map[truststore.Type][]string)
+	for _, entry := range policy.TrustStores {
+		kind, name, _ := strings.Cut(entry, ":")
+		storeType := truststore.Type(kind)
+		stores[storeType] = append(stores[storeType], name)
+	}
+	check := func(storeType truststore.Type) error {
+		for _, name := range stores[storeType] {
+			if _, err := v.store.GetCertificates(ctx, storeType, name); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+
+	// The signing scheme is unknown until we fetch a signature. A signing
+	// authority signature can succeed independently of the CA and TSA stores.
+	if len(stores[truststore.TypeSigningAuthority]) > 0 {
+		if err := check(truststore.TypeSigningAuthority); err == nil || len(stores[truststore.TypeCA]) == 0 {
+			return err
+		}
+	}
+	if len(stores[truststore.TypeCA]) == 0 {
+		return fmt.Errorf("trust policy statement %q requires a ca or signingAuthority trust store to verify authenticity", policy.Name)
+	}
+	if err := check(truststore.TypeCA); err != nil {
+		return err
+	}
+	// Conditional timestamp verification depends on the signing certificate.
+	if level.Enforcement[trustpolicy.TypeAuthenticTimestamp] == trustpolicy.ActionEnforce &&
+		policy.SignatureVerification.VerifyTimestamp != trustpolicy.OptionAfterCertExpiry {
+		return check(truststore.TypeTSA)
+	}
+	return nil
 }
 
 // GetBlobVerifier creates a BlobVerifier.
-func GetBlobVerifier(ctx context.Context) (Verifier, error) {
+func GetBlobVerifier(ctx context.Context) (notation.BlobVerifier, error) {
 	verifierOptions, err := newVerifierOptions(ctx)
 	if err != nil {
 		return nil, err
@@ -119,20 +185,12 @@ func parseErrorOnVerificationFailure(err error) error {
 
 	var errTrustStore truststore.TrustStoreError
 	if errors.As(err, &errTrustStore) {
-		if errors.Is(err, fs.ErrNotExist) {
-			return fmt.Errorf("%w. Use command 'notation cert add' to create and add trusted certificates to the trust store", errTrustStore)
-		} else {
-			return fmt.Errorf("%w. %w", errTrustStore, errTrustStore.InnerError)
-		}
+		return formatTrustStoreError(errTrustStore)
 	}
 
 	var errCertificate truststore.CertificateError
 	if errors.As(err, &errCertificate) {
-		if errors.Is(err, fs.ErrNotExist) {
-			return fmt.Errorf("%w. Use command 'notation cert add' to create and add trusted certificates to the trust store", errCertificate)
-		} else {
-			return fmt.Errorf("%w. %w", errCertificate, errCertificate.InnerError)
-		}
+		return formatTrustStoreError(errCertificate)
 	}
 
 	var errorVerificationFailed notation.VerificationFailedError
@@ -140,4 +198,14 @@ func parseErrorOnVerificationFailure(err error) error {
 		return fmt.Errorf("signature verification failed: %w", err)
 	}
 	return nil
+}
+
+func formatTrustStoreError(err error) error {
+	if errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("%w. Use command 'notation cert add' to create and add trusted certificates to the trust store", err)
+	}
+	if cause := errors.Unwrap(err); cause != nil {
+		return fmt.Errorf("%w. %w", err, cause)
+	}
+	return err
 }
