@@ -144,7 +144,7 @@ func runVerify(command *cobra.Command, opts *verifyOpts) error {
 		MaxSignatureAttempts: opts.maxSignatureAttempts,
 		UserMetadata:         userMetadata,
 	}
-	_, outcomes, err := notation.Verify(ctx, sigVerifier, sigRepo, verifyOpts)
+	outcomes, err := sigVerifier.Verify(ctx, sigRepo, verifyOpts)
 	err = verify.ComposeVerificationFailurePrintout(outcomes, resolvedRef, err)
 	if err != nil {
 		return err
